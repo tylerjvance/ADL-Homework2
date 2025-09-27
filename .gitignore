@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.env
+.venv/
+.ipynb_checkpoints/
+
+# Data (adjust to your project)
+data/raw/
+*.csv
+*.tsv
+*.parquet
+*.zip
+
+# Colab/Google bits
+*.ipynb_checkpoints
