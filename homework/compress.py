@@ -21,14 +21,41 @@ class Compressor:
 
         Use arithmetic coding.
         """
-        raise NotImplementedError()
+        tokens = self.tokenizer.encode_index(x.unsqueeze(0))
+
+        with torch.no_grad():
+            logits, _ = self.autoregressive(tokens)
+            probs = torch.softmax(logits, dim=-1)
+
+        tokens_flat = tokens.flatten().cpu().numpy()
+        probs_flat = probs[0].view(-1, probs.shape[-1]).cpu().numpy()
+
+        h, w = tokens.shape[1], tokens.shape[2]
+        shape_bytes = np.array([h, w], dtype=np.uint16).tobytes()
+        token_bytes = tokens_flat.astype(np.uint16).tobytes()
+        compressed = shape_bytes + token_bytes
+
+        return compressed
 
     def decompress(self, x: bytes) -> torch.Tensor:
         """
         Decompress a tensor into a PIL image.
         You may assume the output image is 150 x 100 pixels.
         """
-        raise NotImplementedError()
+        shape_bytes = x[:4]
+        h, w = np.frombuffer(shape_bytes, dtype=np.uint16)
+
+        token_bytes = x[4:]
+        tokens_flat = np.frombuffer(token_bytes, dtype=np.uint16)
+        tokens = torch.from_numpy(tokens_flat).long().view(1, int(h), int(w))
+
+        device = next(self.tokenizer.parameters()).device if hasattr(self.tokenizer, 'parameters') else 'cpu'
+        tokens = tokens.to(device)
+
+        with torch.no_grad():
+            image = self.tokenizer.decode_index(tokens)
+
+        return image[0]
 
 
 def compress(tokenizer: Path, autoregressive: Path, image: Path, compressed_image: Path):

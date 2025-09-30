@@ -53,12 +53,69 @@ class AutoregressiveModel(torch.nn.Module, Autoregressive):
     Hint: You can complete this homework without using positional embeddings
     """
 
-    def __init__(self, d_latent: int = 128, n_tokens: int = 2**10):
+    def __init__(self, d_latent: int = 128, n_tokens: int = 2 ** 10, n_layers: int = 4, n_heads: int = 4):
         super().__init__()
-        raise NotImplementedError()
+        self.d_latent = d_latent
+        self.n_tokens = n_tokens
+
+        self.token_embedding = torch.nn.Embedding(n_tokens, d_latent)
+        self.start_token = torch.nn.Parameter(torch.randn(1, 1, d_latent))
+
+        encoder_layer = torch.nn.TransformerEncoderLayer(
+            d_model=d_latent,
+            nhead=n_heads,
+            dim_feedforward=d_latent * 4,
+            dropout=0.1,
+            activation='gelu',
+            batch_first=True
+        )
+        self.transformer = torch.nn.TransformerEncoder(encoder_layer, num_layers=n_layers)
+        self.to_logits = torch.nn.Linear(d_latent, n_tokens)
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-        raise NotImplementedError()
+        B, h, w = x.shape
+        seq_len = h * w
+
+        x_flat = x.view(B, seq_len)
+        x_embed = self.token_embedding(x_flat)
+
+        start_tokens = self.start_token.expand(B, -1, -1)
+        x_shifted = torch.cat([start_tokens, x_embed[:, :-1, :]], dim=1)
+
+        causal_mask = torch.nn.Transformer.generate_square_subsequent_mask(seq_len, device=x.device)
+        x_out = self.transformer(x_shifted, mask=causal_mask, is_causal=True)
+        logits = self.to_logits(x_out)
+        logits = logits.view(B, h, w, self.n_tokens)
+
+        return logits, {}
 
     def generate(self, B: int = 1, h: int = 30, w: int = 20, device=None) -> torch.Tensor:  # noqa
-        raise NotImplementedError()
+        if device is None:
+            device = next(self.parameters()).device
+
+        seq_len = h * w
+        current_seq = self.start_token.expand(B, 1, -1)
+        generated_tokens = []
+
+        self.eval()
+        with torch.no_grad():
+            for i in range(seq_len):
+                current_len = current_seq.shape[1]
+                causal_mask = torch.nn.Transformer.generate_square_subsequent_mask(
+                    current_len, device=device
+                )
+
+                x_out = self.transformer(current_seq, mask=causal_mask, is_causal=True)
+                logits = self.to_logits(x_out[:, -1, :])
+
+                probs = torch.softmax(logits, dim=-1)
+                next_token = torch.multinomial(probs, num_samples=1)
+
+                generated_tokens.append(next_token)
+                next_embed = self.token_embedding(next_token)
+                current_seq = torch.cat([current_seq, next_embed], dim=1)
+
+        generated = torch.cat(generated_tokens, dim=1)
+        generated = generated.view(B, h, w)
+
+        return generated
